@@ -20,6 +20,7 @@
   "message.dead_air.radio.unlink_ok": "Unlinked from tower.",
   "message.dead_air.radio.sync_need_t2": "T2.Radio required to link.",
   "message.dead_air.radio.sync_need_boost": "Tune to a station that is in range from a Signal Upgrade tower.",
+  "message.dead_air.radio.sync_need_tower": "Stand in range of an activated radio tower, then link.",
   "message.dead_air.radio.link_need_discovery": "Unlink first to link a different station.",
   "message.dead_air.radio.mode_local": "Local Discovery",
   "message.dead_air.radio.mode_linked": "Linked Tower",

@@ -207,6 +207,53 @@ public final class KnownTowersClientCache {
         return best;
     }
 
+    /**
+     * Activated tower broadcasting {@code stationId} in range (Signal Upgrade optional).
+     * Used for T2 Link — cross-dim lock should not require the upgrade module.
+     */
+    public static KnownTowersSyncPacket.TowerEntry findActivatedTowerInRangeForStation(
+            Vec3 playerPos, ResourceLocation stationId, net.minecraft.world.level.Level level) {
+        if (stationId == null || playerPos == null || level == null || TOWERS.isEmpty()) return null;
+        RadioStation station = StationRegistry.getStation(stationId);
+        if (station == null) return null;
+        int range = station.getBroadcastRange();
+        KnownTowersSyncPacket.TowerEntry best = null;
+        float bestSig = -1f;
+        for (KnownTowersSyncPacket.TowerEntry e : TOWERS) {
+            if (!e.activated || e.panelPos == null) continue;
+            if (e.stationId == null || !e.stationId.equals(stationId)) continue;
+            Vec3 towerCenter = Vec3.atCenterOf(e.towerPos);
+            if (towerCenter.distanceTo(playerPos) > range) continue;
+            float sig = SignalStrength.getFinalSignalStrengthFromPosition(level, towerCenter, station, playerPos);
+            if (sig > bestSig) {
+                bestSig = sig;
+                best = e;
+            }
+        }
+        return best;
+    }
+
+    /** Any activated tower whose station is in broadcast range of the player. */
+    public static KnownTowersSyncPacket.TowerEntry findActivatedTowerInRange(
+            Vec3 playerPos, net.minecraft.world.level.Level level) {
+        if (playerPos == null || level == null || TOWERS.isEmpty()) return null;
+        KnownTowersSyncPacket.TowerEntry best = null;
+        float bestSig = -1f;
+        for (KnownTowersSyncPacket.TowerEntry e : TOWERS) {
+            if (!e.activated || e.panelPos == null || e.stationId == null) continue;
+            RadioStation station = StationRegistry.getStation(e.stationId);
+            if (station == null) continue;
+            Vec3 towerCenter = Vec3.atCenterOf(e.towerPos);
+            if (towerCenter.distanceTo(playerPos) > station.getBroadcastRange()) continue;
+            float sig = SignalStrength.getFinalSignalStrengthFromPosition(level, towerCenter, station, playerPos);
+            if (sig > bestSig) {
+                bestSig = sig;
+                best = e;
+            }
+        }
+        return best;
+    }
+
     /** Panels that have at least one upgrade installed (client cache). */
     public static List<KnownTowersSyncPacket.TowerEntry> getPanelsWithUpgrades() {
         if (TOWERS.isEmpty()) return List.of();

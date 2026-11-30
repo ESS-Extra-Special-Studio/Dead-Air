@@ -27,9 +27,9 @@ public class StaticNoteDropEvents {
         if (!(event.getSource().getEntity() instanceof Player player)) return;
         if (event.getEntity() instanceof Player) return;
 
-        // Enforce one active radio on the server inventory, then roll that radio's chance only.
+        // Enforce one active radio on the server inventory, then require real broadcast (not static-only).
         RadioManager.ensureSingleActiveListening(player);
-        if (!RadioManager.isListeningToRadio(player)) return;
+        if (!RadioManager.isReceivingStationBroadcast(player)) return;
 
         float chance = RadioManager.getStaticNoteDropChance(player);
         if (chance <= 0f) return;
