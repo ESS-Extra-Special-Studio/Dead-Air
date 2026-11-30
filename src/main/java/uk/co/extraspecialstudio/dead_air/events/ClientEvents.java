@@ -70,6 +70,21 @@ public class ClientEvents {
         uk.co.extraspecialstudio.dead_air.client.EbHuntClient.clientTick();
         // stopAnyVanillaMusic removed - empty; MusicManagerMixin disables vanilla music
 
+        // Keep armed dim-resume snapshots alive even while the receiving-level overlay is up /
+        // the integrated server is focus-paused — otherwise a slow hop expires the resume.
+        try {
+            AudioManager.touchArmedResumeSnapshots();
+        } catch (NoClassDefFoundError | Exception ignored) {
+        }
+
+        // Mid dimension change: level/player can be half-torn; do not drive audio or send packets.
+        // Calling stopAll/update here is what killed linked-tower music across Nether/modded dims.
+        if (mc.getOverlay() != null || mc.screen instanceof net.minecraft.client.gui.screens.ReceivingLevelScreen
+            || mc.screen instanceof net.minecraft.client.gui.screens.ProgressScreen
+            || mc.player.isDeadOrDying()) {
+            return;
+        }
+
         // Sole music driver (was overlay-only; tick keeps inventory radio alive when HUD hidden).
         RadioManager.ensureSingleActiveListening(mc.player);
         RadioManager.refreshLinkedStation(mc.player);

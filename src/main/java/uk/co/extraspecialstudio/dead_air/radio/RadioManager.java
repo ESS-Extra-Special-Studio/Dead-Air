@@ -144,6 +144,42 @@ public class RadioManager {
         return !findListeningRadio(player).isEmpty();
     }
 
+    /**
+     * True when the player is on+tuned <em>and</em> actually receiving that station (music / lore audio),
+     * not dead-air static from no tower, wrong dimension, or Emergency Broadcast.
+     * Used for Static Note kill drops — static-only playback must not grant notes.
+     */
+    public static boolean isReceivingStationBroadcast(Player player) {
+        if (player == null || player.level().isClientSide()) return false;
+        ensureSingleActiveListening(player);
+        ItemStack active = findListeningRadio(player);
+        if (active.isEmpty()) return false;
+
+        RadioStation station = getState(player, active).getCurrentStation();
+        if (station == null) return false;
+        if (station.getType() == RadioStation.StationType.EMERGENCY_BROADCAST) return false;
+
+        if (isUsingLinkedMode(active)) {
+            ResourceLocation linkedId = getLinkedStationId(active);
+            if (linkedId != null && linkedId.equals(station.getId()) && hasLinkedTower(active)) {
+                return true;
+            }
+        }
+
+        if (!(player.level() instanceof net.minecraft.server.level.ServerLevel serverLevel)) {
+            return false;
+        }
+        float signal = uk.co.extraspecialstudio.dead_air.tower.KnownTowerStorage
+            .getSignalFromKnownTowersOnly(serverLevel, station.getId(), player.position());
+        if (signal < 0.05f) {
+            RadioTower best = TowerManager.getBestTower(serverLevel, player.position(), station);
+            if (best != null) {
+                signal = Math.max(signal, SignalStrength.getFinalSignalStrength(serverLevel, best, player.position()));
+            }
+        }
+        return signal >= 0.05f;
+    }
+
     /** Clear station tune from this radio (power / link NBT left alone). */
     public static void clearTune(ItemStack stack) {
         if (stack == null || stack.isEmpty() || !isRadioItem(stack)) return;
