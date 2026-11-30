@@ -60,11 +60,14 @@ public class AudioManager {
     private static final Map<ResourceLocation, ResourceLocation> RESUME_TRACK = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<ResourceLocation, Long> RESUME_SNAPSHOT_MS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<ResourceLocation, Long> RESUME_SNAPSHOT_AT_MS = new java.util.concurrent.ConcurrentHashMap<>();
-    /** Older snapshots are ignored so a long absence starts a fresh track. */
-    private static final long RESUME_SNAPSHOT_VALID_MS = 120_000L;
     /**
-     * Stations whose snapshot may be used to resume. The snapshot itself is refreshed every tick so it
-     * survives teardown in any order; arming is what distinguishes an interrupt from the player stopping.
+     * Absolute sanity cap only. Armed resumes must survive long ReceivingLevelScreen loads and
+     * integrated-server focus pauses; disconnect clears via {@link #clearResumeSnapshots()}.
+     */
+    private static final long RESUME_SNAPSHOT_VALID_MS = 1_800_000L; // 30 min
+    /**
+     * Stations whose snapshot may be used to resume. Call {@link #touchArmedResumeSnapshots()} each
+     * client tick so wall-clock pauses cannot expire an in-progress dimension hop.
      */
     private static final Set<ResourceLocation> RESUME_ARMED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Verbose resume/playback logging. Flip to true when diagnosing cross-dimension / resume issues. */
@@ -160,6 +163,31 @@ public class AudioManager {
             // so music still stops dynamically when leaving tower range and starts when re-entering.
             if (uk.co.extraspecialstudio.dead_air.Config.musicPlaysWithoutTower && signalForStart > 0f && signalForStart < 0.2f) {
                 signalForStart = 0.5f;
+            }
+
+            // T2 Linked must survive dimension hops even while the tower cache is empty mid-transition.
+            if (signalForStart < 0.05f) {
+                try {
+                    net.minecraft.world.item.ItemStack radio =
+                        uk.co.extraspecialstudio.dead_air.radio.RadioManager.findListeningRadio(mc.player);
+                    if (radio.isEmpty()) {
+                        radio = uk.co.extraspecialstudio.dead_air.radio.RadioManager.getPrimaryRadioStack(mc.player);
+                    }
+                    if (uk.co.extraspecialstudio.dead_air.radio.RadioManager.isUsingLinkedMode(radio)) {
+                        ResourceLocation linkedId =
+                            uk.co.extraspecialstudio.dead_air.radio.RadioManager.getLinkedStationId(radio);
+                        if (linkedId != null && linkedId.equals(station.getId())
+                            && uk.co.extraspecialstudio.dead_air.radio.RadioManager.hasLinkedTower(radio)) {
+                            signalForStart = 1.0f;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            // Dim-hop grace: level unload arms a resume, then the tower cache is empty (0 signal).
+            // Without this floor we stopStation+return every tick and music never restarts in the new dim.
+            if (signalForStart < 0.05f && RESUME_ARMED.contains(station.getId())) {
+                signalForStart = 1.0f;
             }
 
             // Stop if no signal: 0 bars or very weak so music stops when leaving tower range
@@ -331,7 +359,12 @@ public class AudioManager {
                     if (point != null) {
                         restartSame = true;
                         resumeTrack = point.trackId();
-                        if (resumeOffset == null) resumeOffset = point.offsetMs();
+                        resumeOffset = point.offsetMs();
+                    } else if (PENDING_NEXT_TRACK.contains(station.getId())) {
+                        // Past-end reject queued next track — do not seek a stale live offset.
+                        resumeOffset = null;
+                        restartSame = false;
+                        playNext = true;
                     }
                 }
                 boolean startRandom = !restartSame && (isSwitchingStations || !playNext);
@@ -465,8 +498,11 @@ public class AudioManager {
             SOUND_START_TICK.clear();
             STATIONS_SOUND_REMOVED_THIS_TICK.clear();
             PENDING_NEXT_TRACK.clear();
-            RESTART_SAME_STATION.clear();
-            RESUME_OFFSET_MS.clear();
+            // Keep live resume offsets when a dimension interrupt is armed (stopAll mid-hop must not kill resume).
+            if (RESUME_ARMED.isEmpty()) {
+                RESTART_SAME_STATION.clear();
+                RESUME_OFFSET_MS.clear();
+            }
             NATURAL_FINISH.clear();
             LAST_EARLY_STOP_MS.clear();
             LAST_TICK_TRACK_LOGIC_RAN.clear();
@@ -474,7 +510,9 @@ public class AudioManager {
             LAST_PLAY_ISSUED_MS.clear();
             FAILED_START_RETRIES.clear();
             lastBarLevel = -1;
-            currentStation = null;
+            if (RESUME_ARMED.isEmpty()) {
+                currentStation = null;
+            }
             currentSignalStrength = 0.0f;
             // Do NOT stop static - overlay will play it for Emergency Broadcast
             EXPLICIT_STOP_IN_PROGRESS = false;
@@ -570,9 +608,24 @@ public class AudioManager {
     private static void armResume(ResourceLocation stationId, String reason) {
         if (stationId == null) return;
         RESUME_ARMED.add(stationId);
+        // Keep the wall-clock validity window sliding while we wait for the new dimension.
+        if (RESUME_SNAPSHOT_MS.containsKey(stationId)) {
+            RESUME_SNAPSHOT_AT_MS.put(stationId, System.currentTimeMillis());
+        }
         if (LOG_PLAYBACK) {
             Dead_air.LOGGER.info("[radio] resume armed station={} track={} offset={}ms reason={}",
                 stationId, RESUME_TRACK.get(stationId), RESUME_SNAPSHOT_MS.get(stationId), reason);
+        }
+    }
+
+    /** Refresh snapshot timestamps for armed resumes so focus-pause / slow dim loads cannot expire them. */
+    public static void touchArmedResumeSnapshots() {
+        if (RESUME_ARMED.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        for (ResourceLocation id : RESUME_ARMED) {
+            if (RESUME_SNAPSHOT_MS.containsKey(id)) {
+                RESUME_SNAPSHOT_AT_MS.put(id, now);
+            }
         }
     }
 
@@ -685,22 +738,39 @@ public class AudioManager {
             rejected = "no snapshot";
         } else if (nowMs - snapshotAt > RESUME_SNAPSHOT_VALID_MS) {
             rejected = "snapshot expired after " + (nowMs - snapshotAt) + "ms";
-        } else {
-            long durationMs = 0L;
-            try {
-                float durationSec = uk.co.extraspecialstudio.dead_air.music.SoundDurationChecker.getDurationSeconds(trackId);
-                if (durationSec > 0f) durationMs = (long) (durationSec * 1000L);
-            } catch (Throwable ignored) {
-            }
-            if (durationMs > 0L && playedMs >= durationMs - TRACK_END_BUFFER_MS) {
-                rejected = "past end of track (" + playedMs + "/" + durationMs + "ms)";
-            }
+        } else if (isPastTrackEnd(trackId, playedMs)) {
+            rejected = "past end of track (" + playedMs + "ms)";
+            PENDING_NEXT_TRACK.add(stationId);
         }
         if (rejected != null) {
             if (LOG_PLAYBACK) Dead_air.LOGGER.info("[radio] resume rejected station={} reason={}", stationId, rejected);
             return null;
         }
-        return new ResumePoint(trackId, playedMs);
+        return new ResumePoint(trackId, clampToTrack(trackId, playedMs));
+    }
+
+    private static long trackDurationMs(ResourceLocation trackId) {
+        if (trackId == null) return 0L;
+        try {
+            float durationSec = uk.co.extraspecialstudio.dead_air.music.SoundDurationChecker.getDurationSeconds(trackId);
+            if (durationSec > 0f) return (long) (durationSec * 1000L);
+        } catch (Throwable ignored) {
+        }
+        return 0L;
+    }
+
+    private static boolean isPastTrackEnd(ResourceLocation trackId, long playedMs) {
+        long durationMs = trackDurationMs(trackId);
+        return durationMs > 0L && playedMs >= durationMs - TRACK_END_BUFFER_MS;
+    }
+
+    /** Keep resume seeks inside the decodable portion of the track. */
+    private static long clampToTrack(ResourceLocation trackId, long playedMs) {
+        if (playedMs < 0L) return 0L;
+        long durationMs = trackDurationMs(trackId);
+        if (durationMs <= 0L) return playedMs;
+        long max = Math.max(0L, durationMs - TRACK_END_BUFFER_MS - 500L);
+        return Math.min(playedMs, max);
     }
 
     private record ResumePoint(ResourceLocation trackId, long offsetMs) {
@@ -734,14 +804,30 @@ public class AudioManager {
             PENDING_NEXT_TRACK.remove(stationId);
             return;
         }
+        // Resume-seek past EOF (or a stale snapshot past track length) ends the stream immediately.
+        // Arming another resume of the same past-end offset causes a start→skip→teardown loop.
+        ResourceLocation trackLoc = sound.getLocation();
+        long snapMs = RESUME_SNAPSHOT_MS.getOrDefault(stationId, 0L);
+        if (isPastTrackEnd(trackLoc, playedMs) || isPastTrackEnd(trackLoc, snapMs)) {
+            if (LOG_PLAYBACK) {
+                Dead_air.LOGGER.info("[radio] teardown station={} played={}ms reason=past end → next track",
+                    stationId, playedMs);
+            }
+            clearResumePoint(stationId);
+            RESUME_OFFSET_MS.remove(stationId);
+            RESTART_SAME_STATION.remove(stationId);
+            PENDING_NEXT_TRACK.add(stationId);
+            return;
+        }
         // Mid-play teardown (dim change, resource reload, engine stop): resume same track.
         if (playedMs >= 250L) {
             LAST_EARLY_STOP_MS.remove(stationId);
-            RESUME_OFFSET_MS.putIfAbsent(stationId, playedMs);
+            long resumeMs = clampToTrack(trackLoc, playedMs);
+            RESUME_OFFSET_MS.putIfAbsent(stationId, resumeMs);
             RESTART_SAME_STATION.add(stationId);
             PENDING_NEXT_TRACK.remove(stationId);
-            snapshotResumePoint(stationId, playedMs, sound.getLocation());
-            armResume(stationId, "engine teardown at " + playedMs + "ms");
+            snapshotResumePoint(stationId, resumeMs, trackLoc);
+            armResume(stationId, "engine teardown at " + resumeMs + "ms");
             return;
         }
         LAST_EARLY_STOP_MS.put(stationId, System.currentTimeMillis());
