@@ -13,8 +13,9 @@ import uk.co.extraspecialstudio.dead_air.item.DeadAirItems;
 import uk.co.extraspecialstudio.dead_air.radio.RadioManager;
 
 /**
- * Drops Static Notes when a player kills a mob while their single active radio is on and tuned.
- * Chance comes only from that active radio (T1 15% / T2 30%) â€” extra radios in inventory do not help.
+ * Drops Static Notes when a player kills a mob while their single active radio is receiving a station.
+ * On+tuned with only static (no tower / unlinked other dim / EB) does not count.
+ * Chance comes only from that active radio (T1 15% / T2 30%) — extra radios in inventory do not help.
  * Does not require holding the radio.
  */
 @EventBusSubscriber(modid = Dead_air.MODID)
@@ -27,9 +28,9 @@ public class StaticNoteDropEvents {
         if (!(event.getSource().getEntity() instanceof Player player)) return;
         if (event.getEntity() instanceof Player) return;
 
-        // Enforce one active radio on the server inventory, then roll that radio's chance only.
+        // Enforce one active radio on the server inventory, then require real broadcast (not static-only).
         RadioManager.ensureSingleActiveListening(player);
-        if (!RadioManager.isListeningToRadio(player)) return;
+        if (!RadioManager.isReceivingStationBroadcast(player)) return;
 
         float chance = RadioManager.getStaticNoteDropChance(player);
         if (chance <= 0f) return;

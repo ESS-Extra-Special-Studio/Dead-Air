@@ -1,3 +1,10 @@
+Dead Air 3.0.5
+Changed:
+T2 Link Selected Station works from any activated in-range tower — Signal Upgrade is no longer required just to lock a link.
+Fixed:
+Static Notes no longer drop from kills while the radio is only playing dead-air static (out of range, unlinked other dimension, or Emergency Broadcast). Drops require an actual receivable station broadcast or a T2 Linked lock to that station.
+T2 Linked tower music keeps playing after changing dimensions (Nether / End / modded dims). The dim-hop crash fix no longer clears resume state or stops audio during the loading screen.
+
 Dead Air 3.0.4
 Changed:
 Handheld radios and companion APIs use radio naming end-to-end (RadioItem, RadioTuningScreen, registerRadioGuiOpener); legacy walkie_t* item IDs and tags remap to radio_t* / radios.

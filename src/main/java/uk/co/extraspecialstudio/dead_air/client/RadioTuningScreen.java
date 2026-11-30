@@ -251,19 +251,19 @@ public class RadioTuningScreen extends EscScreen {
                         refreshLinkButtonLabel();
                         return;
                     }
-                    var boosted = findBoostedTowerForLink(mc);
-                    if (boosted == null) {
-                        mc.player.sendSystemMessage(Component.translatable("message.dead_air.radio.sync_need_boost"));
+                    var tower = findTowerForLink(mc);
+                    if (tower == null) {
+                        mc.player.sendSystemMessage(Component.translatable("message.dead_air.radio.sync_need_tower"));
                         return;
                     }
-                    RadioStation linkedStation = StationRegistry.getStation(boosted.stationId);
+                    RadioStation linkedStation = StationRegistry.getStation(tower.stationId);
                     if (linkedStation == null) {
                         linkedStation = nearestStation;
                     }
                     if (linkedStation == null) {
                         linkedStation = RadioManager.getState(mc.player, radio).getCurrentStation();
                     }
-                    RadioManager.syncToTower(mc.player, radio, mc.level.dimension(), boosted.panelPos, linkedStation);
+                    RadioManager.syncToTower(mc.player, radio, mc.level.dimension(), tower.panelPos, linkedStation);
                     if (linkedStation != null) {
                         RadioManager.tuneToStation(mc.player, linkedStation, radio);
                     }
@@ -407,16 +407,24 @@ public class RadioTuningScreen extends EscScreen {
                 ? "screen.dead_air.radio.unlink" : "screen.dead_air.radio.sync"));
     }
 
-    /** Prefer a Signal Upgrade tower matching the selected in-range station; else any boosted tower in range. */
-    private uk.co.extraspecialstudio.dead_air.net.KnownTowersSyncPacket.TowerEntry findBoostedTowerForLink(Minecraft mc) {
+    /**
+     * Prefer a Signal Upgrade tower matching the selected station; else any activated in-range tower.
+     * Link must work without Signal Upgrade — that module boosts range, it does not gate cross-dim lock.
+     */
+    private uk.co.extraspecialstudio.dead_air.net.KnownTowersSyncPacket.TowerEntry findTowerForLink(Minecraft mc) {
         if (mc.player == null || mc.level == null) return null;
         Vec3 pos = mc.player.position();
         if (nearestStation != null) {
-            var match = KnownTowersClientCache.findBoostedTowerInRangeForStation(
+            var boosted = KnownTowersClientCache.findBoostedTowerInRangeForStation(
                 pos, nearestStation.getId(), mc.level);
-            if (match != null) return match;
+            if (boosted != null) return boosted;
+            var activated = KnownTowersClientCache.findActivatedTowerInRangeForStation(
+                pos, nearestStation.getId(), mc.level);
+            if (activated != null) return activated;
         }
-        return KnownTowersClientCache.findBoostedTowerInRange(pos, mc.level);
+        var boostedAny = KnownTowersClientCache.findBoostedTowerInRange(pos, mc.level);
+        if (boostedAny != null) return boostedAny;
+        return KnownTowersClientCache.findActivatedTowerInRange(pos, mc.level);
     }
 
     /**
